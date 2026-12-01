@@ -476,6 +476,11 @@ public:
         int N = shape_Y[dims_Y - 1];
         int K = trans_a ? ma : na;
 
+        // Nothing to compute for an empty output, e.g. an A with zero rows. The packed
+        // const-B paths below assume M > 0 (MLAS rejects it and packed_B may be unset).
+        if (Y.total() == 0)
+            return;
+
         // In flatten_a=false mode the output keeps A's leading dims, so the
         // GEMM row count spans those dims as well: rows = total(Y)/N.
         const int rows = flatten_a ? M : (int)(Y.total() / (size_t)N);

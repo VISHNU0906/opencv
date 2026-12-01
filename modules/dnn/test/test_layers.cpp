@@ -4629,6 +4629,45 @@ TEST(Test_Gemm, FastGemmDynamicTransposeAlphaBeta)
     }
 }
 
+// An A with zero rows (e.g. no detections left in a dynamic batch) gives an empty Y. With a
+// constant B that was packed for MLAS, the forward pass fell through to the fastGemm path and
+// failed on its empty packed_B (https://github.com/opencv/opencv/issues/31298).
+TEST(Test_Gemm, EmptyAWithConstB)
+{
+    const int K = 128, N = 33;
+    Mat B(K, N, CV_32F), bias(1, N, CV_32F);
+    randu(B, -1.f, 1.f);
+    randu(bias, -1.f, 1.f);
+
+    for (int withBias = 0; withBias <= 1; withBias++)
+    {
+        LayerParams lp;
+        lp.type = "Gemm";
+        lp.name = "gemm_empty_a";
+        lp.set("transA", false);
+        lp.set("transB", false);
+        lp.set("alpha", 1.f);
+        lp.set("beta", withBias ? 1.f : 0.f);
+        lp.set("constB", true);
+        lp.set("const_C", (bool)withBias);
+        lp.set("have_bias", (bool)withBias);
+        if (withBias)
+            lp.set("real_ndims_C", 1);
+        lp.blobs.push_back(B);
+        if (withBias)
+            lp.blobs.push_back(bias);
+
+        Ptr<Layer> layer = LayerFactory::createLayerInstance(lp.type, lp);
+        ASSERT_TRUE(layer);
+
+        Mat A(std::vector<int>{0, K}, CV_32F);
+        std::vector<Mat> inputs = {A}, outputs;
+        ASSERT_NO_THROW(runLayer(layer, inputs, outputs)) << "withBias=" << withBias;
+        ASSERT_EQ(outputs.size(), (size_t)1);
+        EXPECT_EQ(shape(outputs[0]), shape(0, N)) << "withBias=" << withBias;
+    }
+}
+
 // fuseMatMulConstBToGemm() rewrites MatMul(A, const B) into a Gemm with flatten_a=false so
 // that A keeps its leading dims. ONNX MatMul accepts a rank-1 A - it is promoted to (1, K) and
 // the leading 1 is squeezed from Y again, so Y is (N,) - and the rewrite inherits that. The
